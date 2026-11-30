@@ -180,7 +180,18 @@ def keepalive():
             pass
 
 
+def selftest():
+    for u in os.environ.get("SELFTEST", "").split():
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts()) as y:
+                i = y.extract_info(u, download=False)
+            print("SELFTEST OK", u, len(i.get("formats") or []), "formats", flush=True)
+        except Exception as e:
+            print("SELFTEST FAIL", u, str(e).replace("ERROR: ", "")[:160], flush=True)
+
+
 def main():
+    threading.Thread(target=selftest, daemon=True).start()
     port = int(os.environ.get("PORT", "10000"))
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
     threading.Thread(target=keepalive, daemon=True).start()
