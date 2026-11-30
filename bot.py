@@ -181,7 +181,7 @@ def keepalive():
 
 
 def selftest():
-    for u in os.environ.get("SELFTEST", "").split():
+    for u in os.environ.get("SELFTEST", "https://www.tiktok.com/@kontta3rafdi/video/7713360957371632914 https://youtube.com/shorts/gbqdKNRxMsg https://www.facebook.com/watch/?v=10153231379946729 https://www.instagram.com/p/CuE2WNQs6vH/ https://x.com/NASA/status/1721923441787576501").split():
         try:
             with yt_dlp.YoutubeDL(ydl_opts()) as y:
                 i = y.extract_info(u, download=False)
