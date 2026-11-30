@@ -186,6 +186,22 @@ def selftest():
             with yt_dlp.YoutubeDL(ydl_opts()) as y:
                 i = y.extract_info(u, download=False)
             print("SELFTEST OK", u, len(i.get("formats") or []), "formats", flush=True)
+            for kind in ("v", "a"):
+                tmp = tempfile.mkdtemp()
+                try:
+                    out = os.path.join(tmp, "%(id)s.%(ext)s")
+                    if kind == "a":
+                        o = ydl_opts(format="bestaudio/best", outtmpl=out, postprocessors=[{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "128"}])
+                    else:
+                        o = ydl_opts(format="b[filesize<49M]/b[filesize_approx<49M]/bv*+ba/b", outtmpl=out, merge_output_format="mp4")
+                    with yt_dlp.YoutubeDL(o) as y:
+                        y.extract_info(u, download=True)
+                    fs = [os.path.getsize(f) for f in glob.glob(os.path.join(tmp, "*"))]
+                    print("SELFTEST DL", kind, u, fs, flush=True)
+                except Exception as e:
+                    print("SELFTEST DLFAIL", kind, u, str(e).replace("ERROR: ", "")[:160], flush=True)
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
         except Exception as e:
             print("SELFTEST FAIL", u, str(e).replace("ERROR: ", "")[:160], flush=True)
 
