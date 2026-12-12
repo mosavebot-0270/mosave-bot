@@ -1,4 +1,4 @@
-import os, re, time, json, threading, tempfile, shutil, glob, uuid
+import os, re, time, json, threading, tempfile, shutil, glob, uuid, hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import requests
 import yt_dlp
@@ -10,6 +10,8 @@ MAX_BYTES = 49 * 1024 * 1024
 URL_RE = re.compile(r"https?://\S+")
 SESS = {}  # id -> (url, chat_id)
 COOKIES = os.environ.get("COOKIES_FILE")
+SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
+HOOK_PATH = "/tg/" + SECRET
 
 
 def tg(method, **kw):
@@ -161,10 +163,34 @@ def on_update(u):
 
 
 class H(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
+    def _plain(self, code, body=b"ok"):
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(b"ok")
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self._plain(200, b"ok")
+
+    def do_POST(self):
+        if not self.path.startswith(HOOK_PATH):
+            self._plain(404, b"no")
+            return
+        if self.headers.get("X-Telegram-Bot-Api-Secret-Token") != SECRET:
+            self._plain(403, b"no")
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n) if n else b"{}"
+            u = json.loads(raw)
+        except Exception as e:
+            print("bad update body", e, flush=True)
+            self._plain(200)
+            return
+        self._plain(200)
+        print("update", u.get("update_id"), "message" if "message" in u else "callback", flush=True)
+        threading.Thread(target=on_update, args=(u,), daemon=True).start()
 
     def log_message(self, *a):
         pass
@@ -206,11 +232,33 @@ def selftest():
             print("SELFTEST FAIL", u, str(e).replace("ERROR: ", "")[:160], flush=True)
 
 
-def main():
-    threading.Thread(target=selftest, daemon=True).start()
-    port = int(os.environ.get("PORT", "10000"))
-    threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
-    threading.Thread(target=keepalive, daemon=True).start()
+def hook_url():
+    base = (os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    return base + HOOK_PATH if base else ""
+
+
+def heartbeat():
+    while True:
+        time.sleep(1800)
+        print("alive", time.strftime("%Y-%m-%d %H:%M:%S"), flush=True)
+
+
+def watchdog():
+    """Re-arm the webhook if Telegram ever loses it (deploy, reset, manual change)."""
+    want = hook_url()
+    while want:
+        time.sleep(300)
+        try:
+            r = requests.get(f"{API}/getWebhookInfo", timeout=30).json().get("result") or {}
+            if r.get("url") != want:
+                print("webhook missing, re-arming", flush=True)
+                tg("setWebhook", url=want, secret_token=SECRET,
+                   allowed_updates=["message", "callback_query"])
+        except Exception as e:
+            print("watchdog error", e, flush=True)
+
+
+def poll_loop():
     tg("deleteWebhook")
     offset = 0
     while True:
@@ -226,6 +274,30 @@ def main():
         except Exception as e:
             print("poll error", e, flush=True)
             time.sleep(5)
+
+
+def main():
+    threading.Thread(target=selftest, daemon=True).start()
+    port = int(os.environ.get("PORT", "10000"))
+    threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
+    threading.Thread(target=keepalive, daemon=True).start()
+    threading.Thread(target=heartbeat, daemon=True).start()
+    want = hook_url()
+    mode = "poll"
+    if want:
+        r = tg("setWebhook", url=want, secret_token=SECRET,
+               allowed_updates=["message", "callback_query"])
+        if r.get("ok"):
+            mode = "webhook"
+            threading.Thread(target=watchdog, daemon=True).start()
+        else:
+            print("setWebhook failed:", r.get("description"), flush=True)
+    print("START mode=" + mode, flush=True)
+    if mode == "poll":
+        poll_loop()
+    else:
+        while True:
+            time.sleep(3600)
 
 
 if __name__ == "__main__":
